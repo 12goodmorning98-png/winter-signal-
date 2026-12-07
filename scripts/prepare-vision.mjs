@@ -1,0 +1,22 @@
+import { createHash } from 'node:crypto';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+
+const vision = new URL('../public/vision/', import.meta.url);
+const model = new URL('hand_landmarker.task', vision);
+const modelUrl = 'https://storage.googleapis.com/mediapipe-assets/hand_landmarker.task';
+const modelHash = '2ed44f10872e87a5834b9b1130fb9ada30e107af2c6fcc4562ad788aca4e7bc4';
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+
+await mkdir(vision, { recursive: true });
+const existing = await readFile(model).catch(error => {
+  if (error.code !== 'ENOENT') throw error;
+  return null;
+});
+if (!existing || sha256(existing) !== modelHash) {
+  const response = await fetch(modelUrl, { signal: AbortSignal.timeout(45000) });
+  if (!response.ok) throw new Error(`Hand Landmarker download failed (${response.status})`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (sha256(bytes) !== modelHash) throw new Error('Hand Landmarker SHA-256 checksum mismatch');
+  await writeFile(model, bytes);
+}
+await cp(new URL('../node_modules/@mediapipe/tasks-vision/wasm/', import.meta.url), new URL('wasm/', vision), { recursive: true });

@@ -1,0 +1,5 @@
+MediaPipe Tasks Vision 0.10.35, from the @mediapipe/tasks-vision npm package.
+https://github.com/google-ai-edge/mediapipe
+
+Google MediaPipe Hand Landmarker model:
+https://storage.googleapis.com/mediapipe-assets/hand_landmarker.task

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#070910">
+  <title>冬夜放映室 · Winter Signal</title>
+</head>
+<body>
+  <main class="experience" data-opening>
+    <canvas id="scene" tabindex="0" aria-label="互动粒子圣诞树，可拖动旋转"></canvas>
+    <div class="wash" aria-hidden="true"></div>
+    <header class="topbar">
+      <div class="identity"><span class="mark" aria-hidden="true">✧</span> 冬夜放映室</div>
+      <div class="top-actions">
+        <button id="music" type="button" aria-pressed="false"><span aria-hidden="true">♫</span> <span>音乐</span></button>
+        <button id="music-options" type="button">换音乐</button>
+        <button id="camera" type="button" aria-pressed="false">手势</button>
+        <button id="fullscreen" type="button" title="切换全屏 (F)" aria-label="切换全屏">⛶</button>
+      </div>
+    </header>
+    <section class="message" aria-label="冬日祝福">
+      <p class="kicker" id="dedication">圣诞快乐</p>
+      <h1 id="greeting">把星光<br>寄给你<span>.</span></h1>
+      <p id="note">愿你走过漫长的冬夜，<br>总有一束光留在窗边。</p>
+    </section>
+    <div id="gallery" class="gallery" aria-label="照片星环" hidden></div>
+    <div id="reticle" aria-hidden="true" hidden></div>
+    <aside id="camera-panel" class="camera-panel" hidden>
+      <div><button id="camera-preview" type="button" aria-expanded="true">收起预览</button><button id="camera-off" type="button" aria-label="关闭摄像头">×</button></div>
+      <video id="video" playsinline muted></video>
+      <p id="gesture-label" role="status">请把手放进画面</p>
+      <small>握拳成树 · 张掌成星云 · 捏合取照片<br>用食指、中指、无名指倒数 3 → 2 → 1 放烟花</small>
+    </aside>
+    <p id="toast" class="toast" role="status" hidden></p>
+    <footer class="bottom">
+      <div class="themes" role="group" aria-label="场景配色">
+        <button data-theme="rose" aria-label="露粉" title="露粉" style="--swatch:#ffc6dd"></button>
+        <button data-theme="ember" aria-label="琥珀" title="琥珀" style="--swatch:#ffaf70"></button>
+        <button data-theme="frost" aria-label="冷杉蓝" title="冷杉蓝" style="--swatch:#83cef0"></button>
+        <button data-theme="pine" aria-label="松针绿" title="松针绿" style="--swatch:#7cdbb0"></button>
+        <button data-theme="plum" aria-label="暮紫" title="暮紫" style="--swatch:#e6a4ff"></button>
+      </div>
+      <nav class="dock" aria-label="场景操作">
+        <button id="mode" type="button" aria-pressed="false"><span aria-hidden="true">✦</span> <span id="mode-label">散成星云</span></button>
+        <button id="photos" type="button">照片</button>
+        <button id="edit" type="button">编辑祝福</button>
+        <button id="share" type="button">分享</button>
+        <details class="tools"><summary>更多</summary><div>
+          <button id="replay" type="button">重播开场 <kbd>I</kbd></button>
+          <button id="rotate" type="button" aria-pressed="true">自动旋转 <kbd>空格</kbd></button>
+          <button id="reset" type="button">重置视角 <kbd>R</kbd></button>
+          <button id="save" type="button">保存画面 <kbd>S</kbd></button>
+          <button id="hide-dock" type="button">收起控制栏 <kbd>H</kbd></button>
+          <label>画质 <select id="quality"><option value="low">流畅</option><option value="medium" selected>标准</option><option value="high">精细</option></select></label>
+        </div></details>
+      </nav>
+      <button id="show-dock" type="button" hidden>控制栏</button>
+    </footer>
+  </main>
+  <dialog id="editor"><form id="blessing-form">
+    <header><h2>编辑祝福</h2><button type="button" data-close aria-label="关闭">×</button></header>
+    <label>寄给谁<input id="edit-to" maxlength="24" required></label>
+    <label>标题<textarea id="edit-title" rows="2" maxlength="42" required></textarea></label>
+    <label>留言<textarea id="edit-note" rows="3" maxlength="160"></textarea></label>
+    <footer><button id="restore" type="button">恢复默认</button><button class="primary" type="submit">保存祝福</button></footer>
+  </form></dialog>
+  <dialog id="album"><section>
+    <header><h2>照片星环</h2><button type="button" data-close aria-label="关闭">×</button></header>
+    <p>添加最多 8 张照片。散成星云后，点击照片即可放大。</p>
+    <input id="photo-files" type="file" accept="image/*" multiple hidden>
+    <div class="dialog-actions"><button id="add-photos" type="button" class="primary">添加照片</button><button id="demo-photos" type="button">加入示例</button></div>
+    <div id="photo-list" class="photo-list"></div>
+  </section></dialog>
+  <dialog id="photo-focus" aria-label="照片预览"><section>
+    <img id="focus-image" alt="">
+    <button type="button" data-close aria-label="关闭照片预览">×</button>
+  </section></dialog>
+  <dialog id="sharing"><section>
+    <header><h2>分享冬夜</h2><button type="button" data-close aria-label="关闭">×</button></header>
+    <p id="share-note"></p><img id="qr" alt="分享二维码" hidden>
+    <label>祝福链接<input id="share-link" readonly></label>
+    <input id="import-file" type="file" accept=".json,application/json" hidden>
+    <div class="dialog-actions"><button id="copy" type="button" class="primary">复制链接</button><button id="photo-link" type="button">生成含照片链接</button><button id="export" type="button">保存含照片的作品</button><button id="import" type="button">导入作品</button></div>
+  </section></dialog>
+  <dialog id="music-dialog" aria-labelledby="music-title"><section>
+    <header><h2 id="music-title">背景音乐</h2><button type="button" data-close aria-label="关闭背景音乐设置">×</button></header>
+    <p id="music-track"></p>
+    <p id="music-feedback" role="status">可选择本机的 MP3 文件。</p>
+    <input id="music-file" type="file" accept=".mp3,audio/mpeg" hidden>
+    <div class="dialog-actions"><button id="music-upload" type="button" class="primary">上传 MP3</button><button id="music-restore" type="button" disabled>恢复默认音乐</button></div>
+  </section></dialog>
+  <audio id="sound" src="%BASE_URL%media/carol.m4a" preload="none" loop></audio>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

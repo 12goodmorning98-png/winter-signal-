@@ -1,0 +1,4 @@
+node_modules/
+dist/
+public/vision/hand_landmarker.task
+public/vision/wasm/
