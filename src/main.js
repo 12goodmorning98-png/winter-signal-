@@ -425,18 +425,35 @@ const camera = new GestureCamera($('video'), {
     pressing('camera', false);
     $('camera-panel').hidden = $('reticle').hidden = true;
   },
-  error: error => notify({ NotAllowedError: '请允许浏览器访问摄像头', NotFoundError: '未找到可用摄像头', NotReadableError: '摄像头正在被其他程序占用' }[error.name] || error.message),
+  error: (error, stage) => {
+    $('camera-panel').hidden = false;
+    $('video').hidden = true;
+    $('camera-preview').hidden = true;
+    const errors = {
+      NotAllowedError: '摄像头访问未获允许。请在浏览器的站点权限里允许摄像头，再点「手势」。',
+      SecurityError: '当前浏览器限制了摄像头，请在 Safari 或 Chrome 打开。',
+      NotFoundError: '没有找到可用的摄像头。',
+      NotReadableError: '摄像头无法读取，请关闭占用摄像头的应用后重试。',
+    };
+    $('gesture-label').textContent = stage === 'model' ? '手势模型没能运行。请刷新重试，或用 Safari 或 Chrome 打开。'
+      : errors[error.name] || error.message;
+    console.warn('Gesture camera:', stage, error);
+  },
 });
 bind('camera', () => {
   if (camera.running) { camera.stop(); return; }
   pressing('camera', true);
   $('camera-panel').hidden = false;
-  $('gesture-label').textContent = '正在连接摄像头和手势模型…';
+  $('video').hidden = false;
+  $('video').classList.remove('preview-collapsed');
+  $('camera-preview').hidden = false;
+  $('camera-preview').setAttribute('aria-expanded', 'true');
+  $('camera-preview').textContent = '收起预览';
   camera.start();
 });
 bind('camera-off', () => camera.stop());
 bind('camera-preview', () => {
-  const hidden = $('video').hidden = !$('video').hidden;
+  const hidden = $('video').classList.toggle('preview-collapsed');
   $('camera-preview').setAttribute('aria-expanded', String(!hidden));
   $('camera-preview').textContent = hidden ? '展开预览' : '收起预览';
 });
