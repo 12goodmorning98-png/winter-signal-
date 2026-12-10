@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { gzipSync } from 'node:zlib';
 
 const vision = new URL('../public/vision/', import.meta.url);
 const model = new URL('hand_landmarker.task', vision);
@@ -12,11 +13,13 @@ const existing = await readFile(model).catch(error => {
   if (error.code !== 'ENOENT') throw error;
   return null;
 });
+let bytes = existing;
 if (!existing || sha256(existing) !== modelHash) {
   const response = await fetch(modelUrl, { signal: AbortSignal.timeout(45000) });
   if (!response.ok) throw new Error(`Hand Landmarker download failed (${response.status})`);
-  const bytes = Buffer.from(await response.arrayBuffer());
+  bytes = Buffer.from(await response.arrayBuffer());
   if (sha256(bytes) !== modelHash) throw new Error('Hand Landmarker SHA-256 checksum mismatch');
   await writeFile(model, bytes);
 }
+await writeFile(new URL('hand_landmarker.task.gz', vision), gzipSync(bytes, { level: 9 }));
 await cp(new URL('../node_modules/@mediapipe/tasks-vision/wasm/', import.meta.url), new URL('wasm/', vision), { recursive: true });
