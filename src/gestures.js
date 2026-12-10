@@ -25,7 +25,7 @@ function bounded(promise, signal, ms, message, dispose) {
   });
 }
 
-async function fetchModelAsset(url, signal, timeoutMs, cache = 'default') {
+async function fetchGestureAsset(url, signal, timeoutMs, name, cache = 'default') {
   const transfer = new AbortController();
   const stop = () => transfer.abort();
   const timer = setTimeout(stop, timeoutMs);
@@ -33,10 +33,10 @@ async function fetchModelAsset(url, signal, timeoutMs, cache = 'default') {
   if (signal.aborted) stop();
   try {
     const response = await fetch(url, { signal: transfer.signal, cache });
-    if (!response.ok) throw new Error(`手势模型下载失败（HTTP ${response.status}）。`);
+    if (!response.ok) throw new Error(`${name}下载失败（HTTP ${response.status}）。`);
     return await response.arrayBuffer();
   } catch (error) {
-    if (transfer.signal.aborted && !signal.aborted) throw new Error('手势模型下载停滞。请切换网络后重试。');
+    if (transfer.signal.aborted && !signal.aborted) throw new Error(`${name}下载停滞。请切换网络后重试。`);
     throw error;
   } finally {
     clearTimeout(timer);
@@ -44,33 +44,35 @@ async function fetchModelAsset(url, signal, timeoutMs, cache = 'default') {
   }
 }
 
-const modelParts = [];
+const downloadedParts = new Map();
 
-async function downloadModel(root, signal, label) {
-  label('正在下载手势模型…');
+async function downloadGestureAsset(binary, directory, name, signal, label) {
+  label(`正在下载${name}…`);
   if (typeof DecompressionStream !== 'function') {
-    return fetchModelAsset(new URL('hand_landmarker.task', root), signal, 120_000);
+    return fetchGestureAsset(binary, signal, 120_000, name);
   }
-  const directory = new URL('parts-v1/', root);
-  const index = await fetchModelAsset(new URL('index.json', directory), signal, 22_000);
+  const index = await fetchGestureAsset(new URL('index.json', directory), signal, 30_000, name);
   const sizes = JSON.parse(new TextDecoder().decode(index));
+  if (!downloadedParts.has(directory.href)) downloadedParts.set(directory.href, []);
+  const completed = downloadedParts.get(directory.href);
   for (let part = 0; part < sizes.length; part++) {
-    label(`正在下载手势模型 · ${Math.floor(part * 100 / sizes.length)}%`);
-    if (modelParts[part]?.byteLength === sizes[part]) continue;
+    if (completed[part]?.byteLength === sizes[part]) continue;
+    const progress = Math.floor(part * 100 / sizes.length);
+    label(`正在下载${name} · ${progress}%`);
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        const bytes = await fetchModelAsset(new URL(`${part}.bin`, directory), signal, 24_000, attempt ? 'reload' : 'default');
-        if (bytes.byteLength !== sizes[part]) throw new Error('手势模型分片不完整。');
-        modelParts[part] = bytes;
+        const bytes = await fetchGestureAsset(new URL(`${part}.bin`, directory), signal, 30_000, name, attempt ? 'reload' : 'default');
+        if (bytes.byteLength !== sizes[part]) throw new Error(`${name}分片不完整。`);
+        completed[part] = bytes;
         break;
       } catch (error) {
         if (signal.aborted) throw error;
-        if (attempt === 2) throw new Error('手势模型有部分没下完。再点「手势」可从已下载的位置继续。');
-        label(`手势模型已下载 ${Math.floor(part * 100 / sizes.length)}%，正在重试当前分片…`);
+        if (attempt === 2) throw new Error(`${name}有部分没下完。再点「手势」可从已下载的位置继续。`);
+        label(`${name}已下载 ${progress}%，正在重试当前分片…`);
       }
     }
   }
-  const packed = new Blob(modelParts.slice(0, sizes.length));
+  const packed = new Blob(completed.slice(0, sizes.length));
   return new Response(packed.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
 }
 
@@ -137,33 +139,44 @@ export class GestureCamera {
       const { signal } = controller;
       const root = new URL('./vision/', document.baseURI);
       const wasmRoot = new URL('wasm/', root);
+      const label = value => this.events.label(value);
       const [model, { FilesetResolver, HandLandmarker }] = await Promise.all([
-        downloadModel(root, signal, value => this.events.label(value)),
+        downloadGestureAsset(new URL('hand_landmarker.task', root), new URL('parts-v1/', root), '手势模型', signal, label),
         bounded(import('@mediapipe/tasks-vision'), signal, 30_000, '手势运行库下载超时。请切换网络后重试。'),
       ]);
       const options = {
         baseOptions: { modelAssetBuffer: new Uint8Array(model), delegate: 'CPU' },
         runningMode: 'VIDEO', numHands: 1, minHandDetectionConfidence: 0.45, minHandPresenceConfidence: 0.45,
       };
-      this.events.label('正在启动手势识别…');
       const simd = await bounded(FilesetResolver.isSimdSupported(), signal, 2500, '运行库检测超时。').catch(error => {
         if (signal.aborted) throw error;
         return false;
       });
       const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
         (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-      const initialize = fast => {
+      const loadRuntime = async fast => {
         const prefix = fast ? 'vision_wasm_internal' : 'vision_wasm_nosimd_internal';
-        return bounded(HandLandmarker.createFromOptions({
-          wasmLoaderPath: new URL(`${prefix}.js`, wasmRoot).href,
-          wasmBinaryPath: new URL(`${prefix}.wasm`, wasmRoot).href,
-        }, options), signal, 16_000, '手势识别启动超时。请刷新后用 Safari 或 Chrome 重试。', task => task.close());
+        const name = fast || appleMobile ? '手势运行库' : '手势兼容运行库';
+        const binary = await downloadGestureAsset(new URL(`${prefix}.wasm`, wasmRoot),
+          new URL(`${prefix}-parts-v1/`, wasmRoot), name, signal, label);
+        return { binary, loader: new URL(`${prefix}.js`, wasmRoot).href };
+      };
+      const initialize = async ({ binary, loader }) => {
+        if (signal.aborted) throw signal.reason;
+        label('正在启动手势识别…');
+        const wasmBinaryPath = URL.createObjectURL(new Blob([binary], { type: 'application/wasm' }));
+        try {
+          return await bounded(HandLandmarker.createFromOptions({ wasmLoaderPath: loader, wasmBinaryPath }, options),
+            signal, 45_000, '手势运行库已下载，但识别启动超时。请用 Safari 或 Chrome 重试。', task => task.close());
+        } finally {
+          URL.revokeObjectURL(wasmBinaryPath);
+        }
       };
       const fast = simd && !appleMobile;
-      const recognizer = await initialize(fast).catch(error => {
+      const runtime = await loadRuntime(fast);
+      const recognizer = await initialize(runtime).catch(async error => {
         if (signal.aborted || !fast) throw error;
-        this.events.label('正在尝试兼容的手势运行库…');
-        return initialize(false);
+        return initialize(await loadRuntime(false));
       });
       if (session !== this.session) return recognizer.close();
       this.recognizer = recognizer;

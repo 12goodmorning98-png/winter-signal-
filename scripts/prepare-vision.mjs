@@ -21,14 +21,23 @@ if (!existing || sha256(existing) !== modelHash) {
   if (sha256(bytes) !== modelHash) throw new Error('Hand Landmarker SHA-256 checksum mismatch');
   await writeFile(model, bytes);
 }
-const packed = gzipSync(bytes, { level: 9 });
-const parts = new URL('parts-v1/', vision);
-await mkdir(parts, { recursive: true });
-const sizes = [];
-for (let offset = 0; offset < packed.length; offset += 262_144) {
-  const part = packed.subarray(offset, offset + 262_144);
-  await writeFile(new URL(`${sizes.length}.bin`, parts), part);
-  sizes.push(part.length);
+async function writeCompressedParts(bytes, directory) {
+  const packed = gzipSync(bytes, { level: 9 });
+  await mkdir(directory, { recursive: true });
+  const sizes = [];
+  for (let offset = 0; offset < packed.length; offset += 262_144) {
+    const part = packed.subarray(offset, offset + 262_144);
+    await writeFile(new URL(`${sizes.length}.bin`, directory), part);
+    sizes.push(part.length);
+  }
+  await writeFile(new URL('index.json', directory), JSON.stringify(sizes));
 }
-await writeFile(new URL('index.json', parts), JSON.stringify(sizes));
-await cp(new URL('../node_modules/@mediapipe/tasks-vision/wasm/', import.meta.url), new URL('wasm/', vision), { recursive: true });
+
+await writeCompressedParts(bytes, new URL('parts-v1/', vision));
+const wasmSource = new URL('../node_modules/@mediapipe/tasks-vision/wasm/', import.meta.url);
+const wasm = new URL('wasm/', vision);
+await cp(wasmSource, wasm, { recursive: true });
+for (const prefix of ['vision_wasm_internal', 'vision_wasm_nosimd_internal']) {
+  const binary = await readFile(new URL(`${prefix}.wasm`, wasmSource));
+  await writeCompressedParts(binary, new URL(`${prefix}-parts-v1/`, wasm));
+}
