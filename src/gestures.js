@@ -25,46 +25,53 @@ function bounded(promise, signal, ms, message, dispose) {
   });
 }
 
-async function downloadModel(root, signal, label, compressed) {
+async function fetchModelAsset(url, signal, timeoutMs, cache = 'default') {
   const transfer = new AbortController();
   const stop = () => transfer.abort();
-  const timeout = () => transfer.abort(new Error('手势模型下载停滞。请切换网络后重试。'));
-  let idle = setTimeout(timeout, 22_000);
-  const maximum = setTimeout(timeout, 180_000);
+  const timer = setTimeout(stop, timeoutMs);
   signal.addEventListener('abort', stop, { once: true });
   if (signal.aborted) stop();
-  label(`正在下载手势模型（约 ${compressed ? 6 : 8} MB）…`);
   try {
-    const name = compressed ? 'hand_landmarker.task.gz' : 'hand_landmarker.task';
-    const response = await fetch(new URL(name, root), { signal: transfer.signal });
+    const response = await fetch(url, { signal: transfer.signal, cache });
     if (!response.ok) throw new Error(`手势模型下载失败（HTTP ${response.status}）。`);
-    const total = Number(response.headers.get('content-length'));
-    const reader = response.body.getReader();
-    const chunks = [];
-    let received = 0;
-    let progress = '';
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      clearTimeout(idle);
-      idle = setTimeout(timeout, 22_000);
-      chunks.push(value);
-      received += value.byteLength;
-      const current = total > 0 ? `${Math.min(99, Math.floor(received * 100 / total))}%` : `${(received / 1e6).toFixed(1)} MB`;
-      if (current !== progress) { progress = current; label(`正在下载手势模型 · ${current}`); }
-    }
-    const blob = new Blob(chunks);
-    if (!compressed) return await blob.arrayBuffer();
-    return await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    return await response.arrayBuffer();
   } catch (error) {
     if (transfer.signal.aborted && !signal.aborted) throw new Error('手势模型下载停滞。请切换网络后重试。');
-    if (signal.aborted || !compressed) throw error;
-    return downloadModel(root, signal, label, false);
+    throw error;
   } finally {
-    clearTimeout(idle);
-    clearTimeout(maximum);
+    clearTimeout(timer);
     signal.removeEventListener('abort', stop);
   }
+}
+
+const modelParts = [];
+
+async function downloadModel(root, signal, label) {
+  label('正在下载手势模型…');
+  if (typeof DecompressionStream !== 'function') {
+    return fetchModelAsset(new URL('hand_landmarker.task', root), signal, 120_000);
+  }
+  const directory = new URL('parts-v1/', root);
+  const index = await fetchModelAsset(new URL('index.json', directory), signal, 22_000);
+  const sizes = JSON.parse(new TextDecoder().decode(index));
+  for (let part = 0; part < sizes.length; part++) {
+    label(`正在下载手势模型 · ${Math.floor(part * 100 / sizes.length)}%`);
+    if (modelParts[part]?.byteLength === sizes[part]) continue;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const bytes = await fetchModelAsset(new URL(`${part}.bin`, directory), signal, 24_000, attempt ? 'reload' : 'default');
+        if (bytes.byteLength !== sizes[part]) throw new Error('手势模型分片不完整。');
+        modelParts[part] = bytes;
+        break;
+      } catch (error) {
+        if (signal.aborted) throw error;
+        if (attempt === 2) throw new Error('手势模型有部分没下完。再点「手势」可从已下载的位置继续。');
+        label(`手势模型已下载 ${Math.floor(part * 100 / sizes.length)}%，正在重试当前分片…`);
+      }
+    }
+  }
+  const packed = new Blob(modelParts.slice(0, sizes.length));
+  return new Response(packed.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
 }
 
 export function readPose(points, wasPinched, aspect = 1) {
@@ -131,7 +138,7 @@ export class GestureCamera {
       const root = new URL('./vision/', document.baseURI);
       const wasmRoot = new URL('wasm/', root);
       const [model, { FilesetResolver, HandLandmarker }] = await Promise.all([
-        downloadModel(root, signal, value => this.events.label(value), typeof DecompressionStream === 'function'),
+        downloadModel(root, signal, value => this.events.label(value)),
         bounded(import('@mediapipe/tasks-vision'), signal, 30_000, '手势运行库下载超时。请切换网络后重试。'),
       ]);
       const options = {

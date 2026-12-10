@@ -2,4 +2,5 @@ node_modules/
 dist/
 public/vision/hand_landmarker.task
 public/vision/hand_landmarker.task.gz
+public/vision/parts-v1/
 public/vision/wasm/
