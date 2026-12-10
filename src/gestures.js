@@ -1,6 +1,30 @@
 const fingers = [[5, 6, 8], [9, 10, 12], [13, 14, 16], [17, 18, 20]];
 const gap = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z ?? 0) - (b.z ?? 0));
 
+function bounded(promise, signal, ms, message, dispose) {
+  return new Promise((resolve, reject) => {
+    let expired = false;
+    const finish = () => { clearTimeout(timer); signal.removeEventListener('abort', cancel); };
+    const cancel = () => {
+      expired = true;
+      finish();
+      reject(new DOMException('Camera session closed', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      expired = true;
+      finish();
+      reject(new Error(message));
+    }, ms);
+    signal.addEventListener('abort', cancel, { once: true });
+    if (signal.aborted) cancel();
+    promise.then(value => {
+      if (expired) { dispose?.(value); return; }
+      finish();
+      resolve(value);
+    }, error => { finish(); reject(error); });
+  });
+}
+
 export function readPose(points, wasPinched, aspect = 1) {
   const hand = points.map(({ x, y, z = 0 }) => ({ x: x * aspect, y, z: z * aspect }));
   const palm = Math.max(gap(hand[0], hand[9]), 0.015);
@@ -59,25 +83,43 @@ export class GestureCamera {
       await this.video.play();
       if (session !== this.session) return;
       stage = 'model';
-      this.events.label('摄像头已开启，正在加载手势模型…');
-      const { FilesetResolver, HandLandmarker } = await import('@mediapipe/tasks-vision');
+      const controller = new AbortController();
+      this.modelLoad = controller;
+      const { signal } = controller;
       const root = new URL('./vision/', document.baseURI);
       const wasmRoot = new URL('wasm/', root);
-      const files = await FilesetResolver.forVisionTasks(wasmRoot.href.slice(0, -1));
-      if (session !== this.session) return;
+      this.events.label('正在下载手势模型（约 8 MB）…');
+      const [model, { FilesetResolver, HandLandmarker }] = await bounded(Promise.all([
+        fetch(new URL('hand_landmarker.task', root), { signal }).then(response => {
+          if (!response.ok) throw new Error(`手势模型下载失败（HTTP ${response.status}）。请刷新后重试。`);
+          return response.arrayBuffer();
+        }),
+        import('@mediapipe/tasks-vision'),
+      ]), signal, 22_000, '手势模型下载超时。请检查网络，再点「手势」重试。');
       const options = {
-        baseOptions: { modelAssetPath: new URL('hand_landmarker.task', root).href, delegate: 'CPU' },
+        baseOptions: { modelAssetBuffer: new Uint8Array(model), delegate: 'CPU' },
         runningMode: 'VIDEO', numHands: 1, minHandDetectionConfidence: 0.45, minHandPresenceConfidence: 0.45,
       };
-      let recognizer;
-      try { recognizer = await HandLandmarker.createFromOptions(files, options); }
-      catch (error) {
-        if (session !== this.session || files.wasmBinaryPath.includes('_nosimd_')) throw error;
-        recognizer = await HandLandmarker.createFromOptions({
-          wasmLoaderPath: new URL('vision_wasm_nosimd_internal.js', wasmRoot).href,
-          wasmBinaryPath: new URL('vision_wasm_nosimd_internal.wasm', wasmRoot).href,
-        }, options);
-      }
+      this.events.label('正在启动手势识别…');
+      const simd = await bounded(FilesetResolver.isSimdSupported(), signal, 2500, '运行库检测超时。').catch(error => {
+        if (signal.aborted) throw error;
+        return false;
+      });
+      const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+        (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+      const initialize = fast => {
+        const prefix = fast ? 'vision_wasm_internal' : 'vision_wasm_nosimd_internal';
+        return bounded(HandLandmarker.createFromOptions({
+          wasmLoaderPath: new URL(`${prefix}.js`, wasmRoot).href,
+          wasmBinaryPath: new URL(`${prefix}.wasm`, wasmRoot).href,
+        }, options), signal, 16_000, '手势识别启动超时。请刷新后用 Safari 或 Chrome 重试。', task => task.close());
+      };
+      const fast = simd && !appleMobile;
+      const recognizer = await initialize(fast).catch(error => {
+        if (signal.aborted || !fast) throw error;
+        this.events.label('正在尝试兼容的手势运行库…');
+        return initialize(false);
+      });
       if (session !== this.session) return recognizer.close();
       this.recognizer = recognizer;
       this.lastScan = 0;
@@ -98,6 +140,8 @@ export class GestureCamera {
   stop() {
     this.session++;
     this.running = false;
+    this.modelLoad?.abort();
+    this.modelLoad = null;
     cancelAnimationFrame(this.request);
     this.stream?.getTracks().forEach(track => track.stop());
     this.recognizer?.close();

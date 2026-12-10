@@ -435,7 +435,7 @@ const camera = new GestureCamera($('video'), {
       NotFoundError: '没有找到可用的摄像头。',
       NotReadableError: '摄像头无法读取，请关闭占用摄像头的应用后重试。',
     };
-    $('gesture-label').textContent = stage === 'model' ? '手势模型没能运行。请刷新重试，或用 Safari 或 Chrome 打开。'
+    $('gesture-label').textContent = stage === 'model' ? (/^手势/.test(error.message) ? error.message : '手势模型没能运行。请刷新重试，或用 Safari 或 Chrome 打开。')
       : errors[error.name] || error.message;
     console.warn('Gesture camera:', stage, error);
   },
